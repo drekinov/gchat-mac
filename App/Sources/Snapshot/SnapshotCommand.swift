@@ -841,6 +841,13 @@
                 "dead key composition kept=\(composing)",
                 composing && !view.hasMarkedText() && view.string.hasSuffix("`ci`é"))
 
+            view.insertText("😀", replacementRange: end())
+            await Self.pump(.milliseconds(200))
+            let emojiFont = view.textStorage?.attribute(.font, at: view.string.utf16.count - 2, effectiveRange: nil)
+            check("emoji keep a font that draws them", (emojiFont as? NSFont)?.fontName != ComposerStyle.font.fontName)
+            view.deleteBackward(nil)
+            await Self.pump(.milliseconds(200))
+
             let before = view.string
             let board = NSPasteboard(name: NSPasteboard.Name("snapshot-composer-paste"))
             board.clearContents()
