@@ -263,6 +263,8 @@ struct ComposerTextView: NSViewRepresentable {
                     ComposerStyle.attributes(run),
                     range: NSRange(location: target.location + run.range.lowerBound, length: run.range.count))
             }
+            // Runs after the storage's own font fixing, so emoji need their fallback font back.
+            storage.fixFontAttribute(in: target)
         }
     }
 }
