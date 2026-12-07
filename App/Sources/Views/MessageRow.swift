@@ -1,5 +1,6 @@
 import ChatModel
 import ChatSync
+import ChatText
 import GoogleChat
 import SwiftUI
 
@@ -109,13 +110,13 @@ enum MessageRendering {
             else { continue }
             switch annotation.kind {
             case .userMention(let user):
-                result[from..<to].font = .body.weight(.semibold)
+                result.setMessageFont(MessageFont(weight: .semibold), in: from..<to)
                 result[from..<to].foregroundColor = onAccent ? Theme.onAccent : Theme.accentText
                 if user == me || user == .all {
                     result[from..<to].backgroundColor = onAccent ? Color.white.opacity(0.22) : Theme.selection
                 }
             case .customEmoji:
-                result[from..<to].font = .body.monospaced()
+                result.setMessageFont(MessageFont(monospaced: true), in: from..<to)
                 if !onAccent {
                     result[from..<to].foregroundColor = Color(red: 0.50, green: 0.30, blue: 0.80)
                     result[from..<to].backgroundColor = Color(red: 0.50, green: 0.30, blue: 0.80).opacity(0.12)
@@ -124,6 +125,44 @@ enum MessageRendering {
                 continue
             }
         }
+    }
+
+    /// The https links a message's bubble shows, in order and without repeats, at most ten.
+    static func links(in message: Message) -> [URL] {
+        var found: [URL] = []
+        func add(_ url: URL) {
+            if !found.contains(url), found.count < 10 { found.append(url) }
+        }
+        func scan(_ text: String) {
+            guard let detector = linkDetector, text.utf8.count < 20_000 else { return }
+            for match in detector.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+                if let url = match.url, url.scheme?.lowercased() == "https", url.host() != nil { add(url) }
+            }
+        }
+        guard let document = MessageMarkup.document(for: message) else {
+            scan(RemoteText.message(message.text))
+            return found
+        }
+        func spans(_ spans: [Span]) {
+            for span in spans where !span.style.contains(.code) {
+                switch span.kind {
+                case .text: scan(span.text)
+                case .link(let target):
+                    guard let url = URL(string: target), url.scheme?.lowercased() == "https", url.host() != nil
+                    else { continue }
+                    add(url)
+                case .mention, .customEmoji: continue
+                }
+            }
+        }
+        for block in document.blocks {
+            switch block {
+            case .paragraph(let line), .quote(let line): spans(line)
+            case .list(let items): for item in items { spans(item.spans) }
+            case .code: continue
+            }
+        }
+        return found
     }
 
     static func linkify(_ text: String, underlined: Bool, in result: inout AttributedString) {
@@ -311,6 +350,7 @@ struct MessageRow: View {
                         }
                     }
                     .contextMenu { messageMenu(message) }
+                    .environment(\.bubbleMenu) { bubbleMenuItems(message) }
                 if message.lastUpdateTime != nil {
                     Text("Edited").font(.caption2).foregroundStyle(.secondary)
                         .help(
@@ -361,8 +401,10 @@ struct MessageRow: View {
                         if let document = MessageMarkup.document(for: message) {
                             FormattedMessageText(document: document, me: context.me, onAccent: mine)
                         } else {
-                            Text(MessageRendering.attributed(message, me: context.me, onAccent: mine))
-                                .textSelection(.enabled)
+                            MessageText(
+                                text: MessageRendering.attributed(message, me: context.me, onAccent: mine),
+                                color: mine ? Theme.onAccent : Color(nsColor: .labelColor),
+                                tint: mine ? Theme.onAccent : Theme.accentText)
                         }
                     }
                     .tint(mine ? Theme.onAccent : Theme.accentText)
@@ -422,7 +464,9 @@ struct MessageRow: View {
                 }
                 .help("Reply in thread")
             }
-            if let actions = context.actions, actions.canEdit(message) || actions.canDelete(message) {
+            if !message.text.isEmpty
+                || context.actions.map({ $0.canEdit(message) || $0.canDelete(message) }) == true
+            {
                 Menu {
                     messageMenu(message)
                 } label: {
@@ -445,6 +489,19 @@ struct MessageRow: View {
 
     @ViewBuilder
     private func messageMenu(_ message: Message) -> some View {
+        let text = RemoteText.message(message.text)
+        if !text.isEmpty {
+            Button("Copy Message") { Self.copy(text) }
+        }
+        let links = MessageRendering.links(in: message)
+        ForEach(links, id: \.self) { url in
+            Button(links.count == 1 ? "Copy Link" : "Copy Link “\(Self.shortLabel(url))”") {
+                Self.copy(url.absoluteString)
+            }
+        }
+        if let actions = context.actions, actions.canEdit(message) || actions.canDelete(message) {
+            Divider()
+        }
         if let actions = context.actions {
             if actions.canEdit(message) {
                 Button("Edit") { actions.edit(message) }
@@ -453,6 +510,31 @@ struct MessageRow: View {
                 Button("Delete…", role: .destructive) { actions.delete(message, row.replies) }
             }
         }
+    }
+
+    /// What right-clicking text drawn by `LinkText` adds under the system's text and link items.
+    private func bubbleMenuItems(_ message: Message) -> [BubbleMenuItem] {
+        var items: [BubbleMenuItem] = []
+        let text = RemoteText.message(message.text)
+        if !text.isEmpty { items.append(BubbleMenuItem(title: "Copy Message") { Self.copy(text) }) }
+        if let actions = context.actions {
+            if actions.canEdit(message) { items.append(BubbleMenuItem(title: "Edit") { actions.edit(message) }) }
+            if actions.canDelete(message) {
+                let replies = row.replies
+                items.append(BubbleMenuItem(title: "Delete…", destructive: true) { actions.delete(message, replies) })
+            }
+        }
+        return items
+    }
+
+    private static func copy(_ string: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(string, forType: .string)
+    }
+
+    private static func shortLabel(_ url: URL) -> String {
+        let text = (url.host() ?? "") + url.path()
+        return text.count > 40 ? String(text.prefix(39)) + "…" : text
     }
 
     private var senderName: String {
