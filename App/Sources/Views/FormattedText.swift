@@ -79,17 +79,15 @@ struct FormattedMessageText: View {
     private func blockView(_ block: ChatDocument.Block) -> some View {
         switch block {
         case .paragraph(let spans):
-            if let text = runs(spans) {
-                Text(text).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-            }
+            if let text = runs(spans) { MessageText(text: text, color: textColor, tint: tint) }
         case .quote(let spans):
             HStack(spacing: 8) {
                 RoundedRectangle(cornerRadius: 1.5)
                     .fill(onAccent ? Color.white.opacity(0.6) : Color(nsColor: .tertiaryLabelColor))
                     .frame(width: 3)
-                Text(runs(spans) ?? "").textSelection(.enabled)
-                    .foregroundStyle(onAccent ? Color.white.opacity(0.85) : Color(nsColor: .secondaryLabelColor))
-                    .fixedSize(horizontal: false, vertical: true)
+                MessageText(
+                    text: runs(spans) ?? "",
+                    color: onAccent ? Color.white.opacity(0.85) : Color(nsColor: .secondaryLabelColor), tint: tint)
             }
             .fixedSize(horizontal: false, vertical: true)
         case .list(let items):
@@ -97,8 +95,7 @@ struct FormattedMessageText: View {
                 ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text(Self.bullets[item.level % Self.bullets.count])
-                        Text(runs(item.spans) ?? "").textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
+                        MessageText(text: runs(item.spans) ?? "", color: textColor, tint: tint)
                     }
                     .padding(.leading, CGFloat(min(item.level, 6)) * 16)
                 }
@@ -109,6 +106,9 @@ struct FormattedMessageText: View {
     }
 
     private static let bullets = ["•", "◦", "▪︎"]
+
+    private var textColor: Color { onAccent ? Theme.onAccent : Color(nsColor: .labelColor) }
+    private var tint: Color { onAccent ? Theme.onAccent : Theme.accentText }
 
     /// The spans as one attributed run, without the blank lines a block's edges carry in the markup; nil when empty.
     private func runs(_ spans: [Span]) -> AttributedString? {
@@ -127,13 +127,10 @@ struct FormattedMessageText: View {
         let bold = span.style.contains(.bold)
         let italic = span.style.contains(.italic)
         if span.style.contains(.code) {
-            run[all].font = .system(size: 12, design: .monospaced).weight(bold ? .bold : .regular)
+            run.setMessageFont(MessageFont(weight: bold ? .bold : .regular, monospaced: true, size: 12), in: all)
             run[all].backgroundColor = onAccent ? Color.white.opacity(0.2) : Theme.inlineCode
         } else if bold || italic {
-            var font = Font.body
-            if bold { font = font.bold() }
-            if italic { font = font.italic() }
-            run[all].font = font
+            run.setMessageFont(MessageFont(weight: bold ? .bold : .regular, italic: italic), in: all)
         }
         if span.style.contains(.strikethrough) { run[all].strikethroughStyle = .single }
         switch span.kind {
@@ -145,13 +142,13 @@ struct FormattedMessageText: View {
                 if onAccent { run[all].underlineStyle = .single }
             }
         case .mention(let user):
-            run[all].font = .body.weight(.semibold)
+            run.setMessageFont(MessageFont(weight: .semibold), in: all)
             run[all].foregroundColor = onAccent ? Theme.onAccent : Theme.accentText
             if user == me || user == .all {
                 run[all].backgroundColor = onAccent ? Color.white.opacity(0.22) : Theme.selection
             }
         case .customEmoji:
-            run[all].font = .body.monospaced()
+            run.setMessageFont(MessageFont(monospaced: true), in: all)
             if !onAccent {
                 run[all].foregroundColor = Color(red: 0.50, green: 0.30, blue: 0.80)
                 run[all].backgroundColor = Color(red: 0.50, green: 0.30, blue: 0.80).opacity(0.12)
